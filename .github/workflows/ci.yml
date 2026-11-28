@@ -1,4 +1,4 @@
-name: Test and build
+name: Test and publish container
 
 on:
   push:
@@ -8,9 +8,10 @@ on:
 
 permissions:
   contents: read
+  packages: write
 
 jobs:
-  test-and-build:
+  test-build-publish:
     runs-on: ubuntu-latest
 
     steps:
@@ -35,8 +36,23 @@ jobs:
       - name: Train candidate model
         run: python -m src.train
 
-      - name: Apply validation promotion gate
+      - name: Apply promotion gate
         run: python -m src.promote
 
-      - name: Build Docker image
-        run: docker build -t cloud-ops-api:${{ github.sha }} .
+      - name: Set lowercase image name
+        run: echo "IMAGE_NAME=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build container
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          tags: ${{ env.IMAGE_NAME }}:${{ github.sha }}
