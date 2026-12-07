@@ -5,7 +5,9 @@ from pathlib import Path
 
 import joblib
 import numpy as np
-from fastapi import FastAPI, HTTPException
+import secrets
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 
 
@@ -79,6 +81,21 @@ class ForecastRequest(BaseModel):
     # The Ridge model was trained using 12 recent five-minute readings.
     cpu_history: list[float] = Field(min_length=12, max_length=12)
 
+api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+
+
+def require_prediction_api_key(api_key: str | None = Depends(api_key_header)):
+    expected_key = os.environ.get("PREDICTION_API_KEY")
+
+    if not expected_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Prediction authentication is not configured",
+        )
+
+    if api_key is None or not secrets.compare_digest(api_key, expected_key):
+        raise HTTPException(status_code=401, detail="Invalid or missing API key")
+
 
 @app.get("/health")
 def health():
@@ -101,7 +118,10 @@ def ready():
 
 
 @app.post("/predict")
-def predict(request: ForecastRequest):
+def predict(
+    request: ForecastRequest,
+    _: None = Depends(require_prediction_api_key),
+):
     bundle = getattr(app.state, "model_bundle", None)
 
     if bundle is None:
