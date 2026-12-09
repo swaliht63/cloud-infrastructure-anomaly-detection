@@ -1,0 +1,37 @@
+name: Deploy production
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "40-character commit SHA of the image verified in staging"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Validate image tag
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          if [[ ! "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Enter the full 40-character lowercase commit SHA."
+            exit 1
+          fi
+
+      - name: Trigger production deploy
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_PRODUCTION_DEPLOY_HOOK_URL }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          IMAGE_URL="ghcr.io/swaliht63/cloud-infrastructure-anomaly-detection:${IMAGE_TAG}"
+          curl --fail --silent --show-error --get \
+            --data-urlencode "imgURL=${IMAGE_URL}" \
+            "$RENDER_DEPLOY_HOOK_URL"
