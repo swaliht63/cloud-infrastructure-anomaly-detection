@@ -4,11 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       image_tag:
-        description: "40-character commit SHA of the image verified in staging"
+        description: "Full 40-character commit SHA of the image verified in staging"
         required: true
         type: string
+      staging_verified:
+        description: "I verified this exact image in staging"
+        required: true
+        type: boolean
+        default: false
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -17,14 +23,38 @@ jobs:
     environment: production
 
     steps:
-      - name: Validate image tag
+      - name: Validate release inputs
         env:
           IMAGE_TAG: ${{ inputs.image_tag }}
+          STAGING_VERIFIED: ${{ inputs.staging_verified }}
         run: |
           if [[ ! "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]]; then
             echo "Enter the full 40-character lowercase commit SHA."
             exit 1
           fi
+
+          if [[ "$STAGING_VERIFIED" != "true" ]]; then
+            echo "Verify this exact image in staging before production."
+            exit 1
+          fi
+
+      - name: Confirm the commit passed CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          runs=$(gh run list \
+            --repo "$GITHUB_REPOSITORY" \
+            --workflow ci.yml \
+            --commit "$IMAGE_TAG" \
+            --json status,conclusion)
+
+          echo "$runs" | jq -e \
+            'any(.[]; .status == "completed" and .conclusion == "success")' \
+            >/dev/null || {
+              echo "No successful CI run found for this commit."
+              exit 1
+            }
 
       - name: Trigger production deploy
         env:
