@@ -4,8 +4,7 @@ scikit-learn
 fastapi
 uvicorn
 pydantic
+joblib
+prometheus-client
 pytest
 httpx
-fastapi
-uvicorn
-joblib

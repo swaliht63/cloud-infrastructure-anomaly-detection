@@ -10,6 +10,12 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 
+import logging
+import time
+import uuid
+
+from fastapi.responses import Response
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 
 ARTIFACT_DIR = Path(
     os.environ.get("MODEL_DIR", "artifacts/approved")
@@ -76,6 +82,73 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+logger = logging.getLogger("uvicorn.error")
+
+REQUESTS = Counter(
+    "api_http_requests_total",
+    "HTTP requests completed",
+    ["method", "route", "status"],
+)
+LATENCY = Histogram(
+    "api_http_request_duration_seconds",
+    "HTTP request duration in seconds",
+    ["method", "route"],
+)
+
+metrics_key_header = APIKeyHeader(name="X-Metrics-Key", auto_error=False)
+
+
+def require_metrics_key(key: str | None = Depends(metrics_key_header)):
+    expected = os.environ.get("METRICS_API_KEY")
+    if not expected:
+        raise HTTPException(status_code=503, detail="Metrics access is not configured")
+    if key is None or not secrets.compare_digest(key, expected):
+        raise HTTPException(status_code=401, detail="Invalid or missing metrics key")
+
+
+@app.middleware("http")
+async def request_logging_middleware(request, call_next):
+    request_id = uuid.uuid4().hex
+    started_at = time.perf_counter()
+
+    try:
+        response = await call_next(request)
+    except Exception:
+        logger.exception(
+            json.dumps({
+                "event": "http_request",
+                "request_id": request_id,
+                "method": request.method,
+                "path": request.url.path,
+                "status_code": 500,
+                "duration_ms": round(
+                    (time.perf_counter() - started_at) * 1000, 2
+                ),
+            })
+        )
+        raise
+
+    route = getattr(request.scope.get("route"), "path", "unmatched")
+    duration_seconds = time.perf_counter() - started_at
+
+    if request.url.path != "/metrics":
+        REQUESTS.labels(
+            request.method, route, str(response.status_code)
+        ).inc()
+        LATENCY.labels(request.method, route).observe(duration_seconds)
+
+    response.headers["X-Request-ID"] = request_id
+    logger.info(
+        json.dumps({
+            "event": "http_request",
+            "request_id": request_id,
+            "method": request.method,
+            "path": request.url.path,
+            "status_code": response.status_code,
+            "duration_ms": round(duration_seconds * 1000, 2),
+        })
+    )
+    return response
 
 class ForecastRequest(BaseModel):
     # The Ridge model was trained using 12 recent five-minute readings.
@@ -115,6 +188,11 @@ def ready():
         "status": "ready",
         "model_version": bundle["metadata"]["model_version"],
     }
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics(_: None = Depends(require_metrics_key)):
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.post("/predict")
