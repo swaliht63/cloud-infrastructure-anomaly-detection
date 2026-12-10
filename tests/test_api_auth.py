@@ -80,7 +80,17 @@ def test_metrics_returns_prometheus_data(monkeypatch):
         client.get("/health")
         response = client.get(
             "/metrics",
-            headers={"X-Metrics-Key": "metrics-test-secret"},
+            headers={"Authorization": "Bearer metrics-test-secret"},
         )
     assert response.status_code == 200
     assert b"api_http_requests_total" in response.content
+
+
+def test_metrics_rejects_wrong_bearer_key(monkeypatch):
+    monkeypatch.setenv("METRICS_API_KEY", "metrics-test-secret")
+    with make_client(monkeypatch) as client:
+        response = client.get(
+            "/metrics",
+            headers={"Authorization": "Bearer wrong-key"},
+        )
+    assert response.status_code == 401

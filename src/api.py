@@ -17,6 +17,8 @@ import uuid
 from fastapi.responses import Response
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 
+from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
+
 ARTIFACT_DIR = Path(
     os.environ.get("MODEL_DIR", "artifacts/approved")
 )
@@ -95,14 +97,25 @@ LATENCY = Histogram(
     ["method", "route"],
 )
 
-metrics_key_header = APIKeyHeader(name="X-Metrics-Key", auto_error=False)
+metrics_bearer = HTTPBearer(auto_error=False)
 
 
-def require_metrics_key(key: str | None = Depends(metrics_key_header)):
+def require_metrics_key(
+    credentials: HTTPAuthorizationCredentials | None = Depends(metrics_bearer),
+):
     expected = os.environ.get("METRICS_API_KEY")
+
     if not expected:
-        raise HTTPException(status_code=503, detail="Metrics access is not configured")
-    if key is None or not secrets.compare_digest(key, expected):
+        raise HTTPException(
+            status_code=503,
+            detail="Metrics access is not configured",
+        )
+
+    if (
+        credentials is None
+        or credentials.scheme.lower() != "bearer"
+        or not secrets.compare_digest(credentials.credentials, expected)
+    ):
         raise HTTPException(status_code=401, detail="Invalid or missing metrics key")
 
 
